@@ -1,0 +1,7 @@
+/pwnagetool
+/work/
+.irecovery
+*.o
+*.elf
+/payloads/pwnage2_8900_raw.dfu
+/payloads/pwnage2_8900_carrier.dfu
