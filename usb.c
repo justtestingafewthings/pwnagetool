@@ -355,6 +355,39 @@ set_port_path(usb_handle_t *handle, libusb_device *dev) {
 	}
 }
 
+/* Trace the PCI vendor:device of the xHCI the device hangs off (1022 AMD, 1b21 ASMedia). */
+static void
+trace_host_controller(const usb_handle_t *handle) {
+#ifdef __linux__
+	static bool done;
+	char path[96], vid[16] = "?", did[16] = "?";
+	size_t n = strcspn(handle->port_path, "-");
+	FILE *f;
+
+	if(done || !trace_on() || handle->port_path[0] == '\0') {
+		return;
+	}
+	done = true;
+	snprintf(path, sizeof(path), "/sys/bus/usb/devices/usb%.*s/../vendor", (int)n, handle->port_path);
+	if((f = fopen(path, "r")) != NULL) {
+		if(fscanf(f, "%15s", vid) != 1) {
+			strcpy(vid, "?");
+		}
+		fclose(f);
+	}
+	snprintf(path, sizeof(path), "/sys/bus/usb/devices/usb%.*s/../device", (int)n, handle->port_path);
+	if((f = fopen(path, "r")) != NULL) {
+		if(fscanf(f, "%15s", did) != 1) {
+			strcpy(did, "?");
+		}
+		fclose(f);
+	}
+	PKTLOG("HOST  port=%s pci=%s:%s", handle->port_path, vid, did);
+#else
+	(void)handle;
+#endif
+}
+
 bool
 usb_acquire(usb_handle_t *handle, double timeout_s) {
 	uint64_t deadline = mono_nanos() + (uint64_t)(timeout_s * 1e9);
@@ -377,6 +410,7 @@ usb_acquire(usb_handle_t *handle, double timeout_s) {
 			set_port_path(handle, list[i]);
 			free_device_list(list);
 			PKTLOG("OPEN  ok serial=\"%s\"", handle->serial);
+			trace_host_controller(handle);
 			return true;
 		}
 		free_device_list(list);
@@ -607,8 +641,8 @@ usb_async_cancel(const usb_handle_t *handle, uint8_t bm_request_type, uint8_t b_
 	}
 	ctrl_transfer_copy_in(transfer, data, c.len);
 	libusb_free_transfer(transfer);
-	PKTLOG("ACNCL bmRT=0x%02x bR=0x%02x wV=0x%04x wI=0x%04x wL=0x%04x ns=%u -> sent=%d (0x%x)",
-	       bm_request_type, b_request, w_value, w_index, w_len, ns_time, c.len, (unsigned)c.len);
+	PKTLOG("ACNCL bmRT=0x%02x bR=0x%02x wV=0x%04x wI=0x%04x wL=0x%04x ns=%u -> sent=%d (0x%x) st=%d",
+	       bm_request_type, b_request, w_value, w_index, w_len, ns_time, c.len, (unsigned)c.len, (int)c.status);
 	return c.len;
 }
 
@@ -674,5 +708,7 @@ usb_xfer_async(const usb_handle_t *handle, uint8_t bm_request_type, uint8_t b_re
 		}
 	}
 	libusb_free_transfer(transfer);
+	PKTLOG("ASYNC bmRT=0x%02x bR=0x%02x wV=0x%04x wI=0x%04x wL=0x%04x abort=%u -> %d (0x%x) st=%d",
+	       bm_request_type, b_request, w_value, w_index, w_len, abort_ms, ret, (unsigned)ret, (int)c.status);
 	return ret;
 }
